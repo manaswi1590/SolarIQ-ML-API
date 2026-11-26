@@ -1,4 +1,4 @@
-# SolarIQ — Database-Free ML API
+# SolarIQ-ML API
 
 This deployment package exposes the existing trained solar forecasting model through FastAPI. **MySQL, SQLAlchemy, and database setup are not required.**
 
