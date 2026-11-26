@@ -1,0 +1,90 @@
+{
+  "winner": "Random Forest",
+  "comparison": [
+    {
+      "Model": "Random Forest",
+      "Validation_MAE": 935.1676277971004,
+      "Validation_RMSE": 1919.8812236115855,
+      "Validation_R2": 0.9282494129971185,
+      "Validation_sMAPE_percent": 28.487450980222874,
+      "Test_MAE": 1080.9698302292823,
+      "Test_RMSE": 2149.0653793830556,
+      "Test_R2": 0.9087113036600448,
+      "Test_sMAPE_percent": 31.084741153711416,
+      "Fit_seconds": 2.9827587604522705
+    },
+    {
+      "Model": "CatBoost",
+      "Validation_MAE": 994.433473134694,
+      "Validation_RMSE": 1955.860415798432,
+      "Validation_R2": 0.9255349560175613,
+      "Validation_sMAPE_percent": 105.88127154775411,
+      "Test_MAE": 1115.4009785935039,
+      "Test_RMSE": 2143.0442026077576,
+      "Test_R2": 0.9092221260545867,
+      "Test_sMAPE_percent": 106.23669508548383,
+      "Fit_seconds": 1.7384014129638672
+    },
+    {
+      "Model": "LightGBM",
+      "Validation_MAE": 987.3946462143132,
+      "Validation_RMSE": 2019.1465136501884,
+      "Validation_R2": 0.9206380367464979,
+      "Validation_sMAPE_percent": 104.7914538783501,
+      "Test_MAE": 1112.220198126056,
+      "Test_RMSE": 2196.04035471617,
+      "Test_R2": 0.9046768506725538,
+      "Test_sMAPE_percent": 106.21942382132319,
+      "Fit_seconds": 0.5742883682250977
+    },
+    {
+      "Model": "XGBoost",
+      "Validation_MAE": 1001.1742830784042,
+      "Validation_RMSE": 2036.040440803422,
+      "Validation_R2": 0.9193044593241132,
+      "Validation_sMAPE_percent": 104.88529172491225,
+      "Test_MAE": 1106.1508885099206,
+      "Test_RMSE": 2199.2878431267836,
+      "Test_R2": 0.9043947158655329,
+      "Test_sMAPE_percent": 105.58965597320645,
+      "Fit_seconds": 1.0898075103759766
+    },
+    {
+      "Model": "Polynomial Ridge",
+      "Validation_MAE": 1284.107292210226,
+      "Validation_RMSE": 2071.2920706870113,
+      "Validation_R2": 0.9164859738525521,
+      "Validation_sMAPE_percent": 108.01048028199615,
+      "Test_MAE": 1962.9687748297736,
+      "Test_RMSE": 2492.8731374482836,
+      "Test_R2": 0.8771661385014241,
+      "Test_sMAPE_percent": 112.7261791076164,
+      "Fit_seconds": 0.23018789291381836
+    }
+  ],
+  "test_metrics_by_plant": [
+    {
+      "PLANT_ID": 4135001,
+      "Rows": 474,
+      "MAE": 1110.101757016534,
+      "RMSE": 2198.437285445551,
+      "R2": 0.9285247613736284,
+      "sMAPE_percent": 30.774546526426
+    },
+    {
+      "PLANT_ID": 4136001,
+      "Rows": 476,
+      "MAE": 1051.9603064957582,
+      "RMSE": 2098.7470975100487,
+      "R2": 0.8625693687866396,
+      "sMAPE_percent": 31.393632442226725
+    }
+  ],
+  "rows": {
+    "plant_level_total": 6417,
+    "supervised_total": 6228,
+    "train": 4326,
+    "validation": 948,
+    "test": 950
+  }
+}

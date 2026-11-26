@@ -1,0 +1,162 @@
+from pathlib import Path
+from typing import List
+
+import pandas as pd
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+from model import (
+    HISTORY_LENGTH,
+    SUPPORTED_PLANT_IDS,
+    aggregate_to_plant,
+    load_artifact,
+    predict_from_history,
+    read_solar_csv,
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = BASE_DIR.parent
+MODEL_PATH = BASE_DIR / "ml_models" / "model.pkl"
+DATASET_DIR = PROJECT_DIR / "dataset"
+METRICS_PATH = BASE_DIR / "test_metrics_by_plant.csv"
+
+artifact = load_artifact(MODEL_PATH)
+
+app = FastAPI(
+    title="SolarIQ ML Prediction API",
+    description="Database-free 15-minute plant-level AC_POWER forecasting API.",
+    version="1.0.0",
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+class Reading(BaseModel):
+    timestamp: str
+    plant_id: int
+    ac_power: float
+    dc_power: float
+    ambient_temperature: float
+    module_temperature: float
+    irradiation: float
+    inverter_count: int = Field(ge=0)
+
+
+class PredictionRequest(BaseModel):
+    history: List[Reading]
+
+
+def _validate_plant(plant_id: int):
+    if plant_id not in SUPPORTED_PLANT_IDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported plant_id. Supported IDs: {list(SUPPORTED_PLANT_IDS)}",
+        )
+
+
+def _run_prediction(history):
+    try:
+        return predict_from_history(history, artifact)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _latest_contiguous_history(plant_id: int):
+    filename = "Plant_1_Merged.csv" if plant_id == 4135001 else "Plant_2_Merged.csv"
+    csv_path = DATASET_DIR / filename
+    if not csv_path.exists():
+        raise HTTPException(status_code=404, detail=f"Dataset not found: {filename}")
+
+    inverter_data = read_solar_csv(csv_path)
+    plant_data = aggregate_to_plant(inverter_data)
+    plant_data = plant_data.sort_values("DATE_TIME").reset_index(drop=True)
+
+    # Select the latest block of exactly 97 consecutive 15-minute readings.
+    timestamps = pd.to_datetime(plant_data["DATE_TIME"])
+    for end in range(len(plant_data), HISTORY_LENGTH - 1, -1):
+        start = end - HISTORY_LENGTH
+        block = plant_data.iloc[start:end].copy()
+        differences = timestamps.iloc[start + 1:end].reset_index(drop=True) - timestamps.iloc[start:end - 1].reset_index(drop=True)
+        if len(block) == HISTORY_LENGTH and (differences == pd.Timedelta(minutes=15)).all():
+            records = []
+            for row in block.itertuples(index=False):
+                records.append({
+                    "timestamp": row.DATE_TIME.isoformat(),
+                    "plant_id": int(row.PLANT_ID),
+                    "ac_power": float(row.AC_POWER),
+                    "dc_power": float(row.DC_POWER),
+                    "ambient_temperature": float(row.AMBIENT_TEMPERATURE),
+                    "module_temperature": float(row.MODULE_TEMPERATURE),
+                    "irradiation": float(row.IRRADIATION),
+                    "inverter_count": int(row.INVERTER_COUNT),
+                })
+            return records
+
+    raise HTTPException(
+        status_code=422,
+        detail=f"No block of {HISTORY_LENGTH} consecutive 15-minute readings found for plant {plant_id}.",
+    )
+
+
+@app.get("/")
+def home():
+    return {
+        "message": "SolarIQ ML API is running",
+        "model": artifact["model_name"],
+        "supported_plants": list(SUPPORTED_PLANT_IDS),
+        "forecast_horizon_minutes": artifact["forecast_horizon_minutes"],
+        "docs": "/docs",
+    }
+
+
+@app.get("/health")
+def health():
+    return {"status": "healthy", "model_loaded": True}
+
+
+@app.get("/model-info")
+def model_info():
+    return {
+        "model": artifact["model_name"],
+        "target": artifact["target"],
+        "prediction_level": artifact["prediction_level"],
+        "forecast_horizon_minutes": artifact["forecast_horizon_minutes"],
+        "history_length": HISTORY_LENGTH,
+        "supported_plants": list(SUPPORTED_PLANT_IDS),
+    }
+
+
+@app.get("/metrics")
+def metrics():
+    if not METRICS_PATH.exists():
+        raise HTTPException(status_code=404, detail="Test metrics file not found.")
+    return pd.read_csv(METRICS_PATH).to_dict(orient="records")
+
+
+@app.post("/predict")
+def predict(request: PredictionRequest):
+    if len(request.history) != HISTORY_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Exactly {HISTORY_LENGTH} readings are required.",
+        )
+    history = [reading.model_dump() for reading in request.history]
+    _validate_plant(int(history[-1]["plant_id"]))
+    return _run_prediction(history)
+
+
+@app.get("/predict/sample/{plant_id}")
+def predict_sample(plant_id: int):
+    """Run a demonstration prediction using the bundled historical dataset."""
+    _validate_plant(plant_id)
+    history = _latest_contiguous_history(plant_id)
+    result = _run_prediction(history)
+    result["data_source"] = "Bundled historical dataset (demonstration)"
+    return result
