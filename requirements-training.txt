@@ -1,0 +1,4 @@
+# Install these on top of requirements.txt to compare all available candidates.
+xgboost>=2.0
+catboost>=1.2
+lightgbm>=4.0

@@ -1,0 +1,4 @@
+PLANT_ID,any_environmental_outlier,readings,unusual_deviations,mean_absolute_deviation
+4135001,False,473,32,1112.581030051377
+4135001,True,1,0,4057.3238371132575
+4136001,False,476,45,1055.6122561603754

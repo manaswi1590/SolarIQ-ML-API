@@ -1,19 +1,40 @@
-# SolarIQ-ML API
+# SolarIQ – Solar Power Forecasting & Deviation Analysis API
 
-This deployment package exposes the existing trained solar forecasting model through FastAPI. **MySQL, SQLAlchemy, and database setup are not required.**
+This package contains the two-plant SolarIQ ML backend, its retrained model, datasets, and evaluation/analysis outputs.
 
-## Model
-- Model artifact: `backend/ml_models/model.pkl` (existing trained model; not retrained)
-- Selected model: Random Forest
+## What the project does
+
+1. **Forecasts generation:** predicts plant-level AC power 15 minutes ahead.
+2. **Compares regression models:** evaluates available candidates and selects the model with the lowest validation RMSE.
+3. **Evaluates unseen time periods:** uses a chronological 70% train / 15% validation / 15% test split, with a 15-minute purge at partition boundaries.
+4. **Flags unusual deviations:** compares actual test-period generation with model estimates. The threshold is the 95th percentile of absolute validation errors, calculated separately for each plant.
+5. **Investigates possible associations:** summarizes deviations by hour, irradiation band, and unusual environmental readings. IQR limits are learned from training data only.
+
+**Important:** A large prediction difference is a signal for investigation, not proof of an equipment fault. The supplied dataset has irradiation and temperature measurements, but no explicit cloud, rainfall, wind, or humidity fields; those factors cannot be assessed from this dataset.
+
+## Important faculty-requested change: PLANT_ID
+
+- `PLANT_ID` **remains in the original dataset**.
+- `PLANT_ID` is **not included in the Random Forest input features**.
+- It is retained for separating Plant 1 and Plant 2, plant-wise evaluation, API plant selection, and reporting.
+- The newly generated `model.pkl` was trained with 33 input features and its saved feature list is stored inside the artifact.
+- The API reads the exact feature list from the artifact. It still accepts/uses `plant_id` to identify which plant's 97-reading history is being forecast; that identifier is not passed to the estimator as an input feature.
+
+## Dataset and model
+
+- Plant 1 ID: `4135001`
+- Plant 2 ID: `4136001`
 - Prediction target: plant-level `AC_POWER`
 - Forecast horizon: 15 minutes
-- Input: 97 consecutive plant-level readings at 15-minute intervals
-- Supported plant IDs: `4135001` (Plant 1), `4136001` (Plant 2)
+- Selected model: Random Forest (lowest validation RMSE among the candidates evaluated)
+- Model artifact: `backend/ml_models/model.pkl`
+- Required inference history: 97 consecutive 15-minute plant readings (current reading plus 24 hours of history for lag features).
 
-The bundled CSVs are historical data. The sample endpoint produces a demonstration forecast from the latest contiguous historical window, not a live forecast from current plant telemetry.
+The sample prediction endpoint uses the latest suitable historical data in the bundled CSV files. It is a demonstration, not live plant telemetry.
 
-## Run locally (Windows)
-From the project root:
+## Run locally on Windows
+
+Open PowerShell or Command Prompt in the extracted project folder:
 
 ```powershell
 py -m venv .venv
@@ -24,52 +45,57 @@ cd backend
 uvicorn main:app --reload
 ```
 
-Open `http://127.0.0.1:8000/docs`.
+Open interactive API documentation at `http://127.0.0.1:8000/docs`.
 
-## Test with Postman
-1. Create a GET request to `http://127.0.0.1:8000/health`.
-2. Create a GET request to `http://127.0.0.1:8000/model-info`.
-3. Test a prediction without manually preparing 97 readings:
-   - GET `http://127.0.0.1:8000/predict/sample/4135001`
-   - GET `http://127.0.0.1:8000/predict/sample/4136001`
-4. Retrieve held-out test metrics:
-   - GET `http://127.0.0.1:8000/metrics`
+## API endpoints
 
-For a custom prediction, send POST `http://127.0.0.1:8000/predict` with JSON body:
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/` | API and model status |
+| GET | `/health` | Health check |
+| GET | `/model-info` | Model, target, horizon, input feature list and supported plants |
+| GET | `/metrics` | Held-out test metrics by plant |
+| GET | `/predict/sample/4135001` | Demonstration forecast for Plant 1 |
+| GET | `/predict/sample/4136001` | Demonstration forecast for Plant 2 |
+| POST | `/predict` | Forecast from supplied 97-reading history |
+| GET | `/anomalies` | Unusual deviations from held-out historical test period |
+| GET | `/anomalies?plant_id=4135001` | Unusual deviations for one plant |
+| GET | `/anomalies?unusual_only=false&limit=500` | All test-period comparison rows |
+| GET | `/analysis/deviations` | Deviation threshold and summary |
+| GET | `/analysis/associations` | Hour, irradiation-band and environmental-outlier summaries |
 
-```json
-{
-  "history": [
-    {
-      "timestamp": "2020-06-17T00:00:00",
-      "plant_id": 4135001,
-      "ac_power": 0.0,
-      "dc_power": 0.0,
-      "ambient_temperature": 25.0,
-      "module_temperature": 25.0,
-      "irradiation": 0.0,
-      "inverter_count": 22
-    }
-  ]
-}
+The `/anomalies` and `/analysis/*` endpoints return historical evaluation analysis, not real-time fault alerts.
+
+## Retrain the model and regenerate reports
+
+From the project root, install optional packages to evaluate all included candidates:
+
+```powershell
+pip install -r requirements-training.txt
+python -m backend.model --train --plant1 dataset/Plant_1_Merged.csv --plant2 dataset/Plant_2_Merged.csv --output-dir backend/ml_models
 ```
 
-The `history` array must contain exactly 97 readings, ordered oldest first, with consecutive 15-minute timestamps. The single item above is only an example of the required item structure, not a complete valid request.
+The command regenerates `model.pkl`, `model_metadata.json`, model comparison, plant-wise metrics, test predictions, feature importance, and deviation-analysis reports. The training script deliberately excludes `PLANT_ID` from model inputs. Run training again after changing training features or settings before deploying the API.
 
-## Accuracy
-`GET /metrics` returns the model's existing held-out test metrics for each plant from `backend/test_metrics_by_plant.csv`. These are evaluation results saved during model training; they are not calculated from a single Postman prediction.
+## Main generated files
 
-## Deployment
-Deploy this folder as a Python web service (for example, on Render):
+- `backend/ml_models/model.pkl` – trained estimator, imputer and exact input feature list.
+- `backend/ml_models/model_metadata.json` – model version and explicit feature contract.
+- `backend/ml_models/model_comparison.csv` – validation/test comparison of regression candidates.
+- `backend/ml_models/test_metrics_by_plant.csv` – held-out metrics for each plant.
+- `backend/ml_models/test_predictions.csv` – actual and predicted values on unseen test period.
+- `backend/ml_models/feature_importance.csv` – Random Forest feature importance.
+- `backend/ml_models/deviation_analysis_test.csv` – row-level deviations, thresholds, environmental IQR flags and review status.
+- `backend/ml_models/deviation_analysis_summary.json` – per-plant thresholds and overall deviation counts.
+- `backend/ml_models/deviations_by_hour.csv` – descriptive hourly association.
+- `backend/ml_models/deviations_by_irradiation_band.csv` – descriptive association by irradiation band.
+- `backend/ml_models/deviations_vs_environmental_outliers.csv` – comparison with unusual environmental readings.
+- `backend/ml_models/training_summary.json` – split sizes and model evaluation summary.
+
+## Deployment on Render
+
+- Root directory: project root (the folder containing `requirements.txt`)
 - Build command: `pip install -r requirements.txt`
 - Start command: `cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT`
 
-After deployment, use the service's public URL in place of `http://127.0.0.1:8000`.
-
-## Project structure
-- `backend/main.py` — ASGI entry point
-- `backend/ml_api.py` — database-free API endpoints
-- `backend/model.py` — original feature engineering and prediction code
-- `backend/ml_models/model.pkl` — existing trained model artifact
-- `backend/test_metrics_by_plant.csv` — held-out evaluation metrics
-- `dataset/` — original historical plant datasets
+Push the updated files to the same GitHub branch connected to the existing Render service. With Auto-Deploy enabled, Render redeploys the existing service and retains its public URL. The bundled sample endpoint remains based on historical data until a live telemetry source is connected.

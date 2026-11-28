@@ -1,0 +1,140 @@
+{
+  "plant_id_in_model_inputs": false,
+  "plant_id_retained_in_dataset_and_reports": true,
+  "input_feature_count": 33,
+  "input_features": [
+    "AC_POWER",
+    "DC_POWER",
+    "AMBIENT_TEMPERATURE",
+    "MODULE_TEMPERATURE",
+    "IRRADIATION",
+    "INVERTER_COUNT",
+    "hour",
+    "dayofweek",
+    "dayofyear",
+    "hour_sin",
+    "hour_cos",
+    "doy_sin",
+    "doy_cos",
+    "AC_POWER_lag_1",
+    "AC_POWER_lag_2",
+    "AC_POWER_lag_4",
+    "AC_POWER_lag_96",
+    "DC_POWER_lag_1",
+    "DC_POWER_lag_2",
+    "DC_POWER_lag_4",
+    "DC_POWER_lag_96",
+    "IRRADIATION_lag_1",
+    "IRRADIATION_lag_2",
+    "IRRADIATION_lag_4",
+    "IRRADIATION_lag_96",
+    "AMBIENT_TEMPERATURE_lag_1",
+    "AMBIENT_TEMPERATURE_lag_2",
+    "AMBIENT_TEMPERATURE_lag_4",
+    "AMBIENT_TEMPERATURE_lag_96",
+    "MODULE_TEMPERATURE_lag_1",
+    "MODULE_TEMPERATURE_lag_2",
+    "MODULE_TEMPERATURE_lag_4",
+    "MODULE_TEMPERATURE_lag_96"
+  ],
+  "deviation_analysis": {
+    "threshold_method": "95th percentile of absolute validation residuals, calculated separately per plant",
+    "thresholds_by_plant": {
+      "4135001": 4578.702530479656,
+      "4136001": 3717.8299509436993
+    },
+    "test_rows": 950,
+    "unusual_deviation_count": 77,
+    "unusual_deviation_rate_percent": 8.105263157894736,
+    "environmental_outlier_count": 1,
+    "caution": "Deviation and IQR flags are screening signals only. They do not prove equipment faults or sensor failure. Weather fields not present in the dataset cannot be evaluated."
+  },
+  "winner": "Random Forest",
+  "comparison": [
+    {
+      "Model": "Random Forest",
+      "Validation_MAE": 933.9937226315526,
+      "Validation_RMSE": 1917.6554250747527,
+      "Validation_R2": 0.928415683467187,
+      "Validation_sMAPE_percent": 25.017548694743972,
+      "Test_MAE": 1087.136405246056,
+      "Test_RMSE": 2158.1358633508225,
+      "Test_R2": 0.907939079521522,
+      "Test_sMAPE_percent": 26.880996448551187,
+      "Fit_seconds": 3.4241974353790283
+    },
+    {
+      "Model": "CatBoost",
+      "Validation_MAE": 993.6042964294692,
+      "Validation_RMSE": 1961.4316992064066,
+      "Validation_R2": 0.9251101233097089,
+      "Validation_sMAPE_percent": 105.81526120555161,
+      "Test_MAE": 1100.3009023512002,
+      "Test_RMSE": 2125.8464826503177,
+      "Test_R2": 0.9106732471509094,
+      "Test_sMAPE_percent": 106.38161533496782,
+      "Fit_seconds": 2.43420672416687
+    },
+    {
+      "Model": "XGBoost",
+      "Validation_MAE": 992.6300010276593,
+      "Validation_RMSE": 2029.261992032773,
+      "Validation_R2": 0.919840873089341,
+      "Validation_sMAPE_percent": 104.87118220498613,
+      "Test_MAE": 1116.1394941391281,
+      "Test_RMSE": 2210.6302721016755,
+      "Test_R2": 0.9034060390656888,
+      "Test_sMAPE_percent": 105.86912467699274,
+      "Fit_seconds": 1.4545369148254395
+    },
+    {
+      "Model": "LightGBM",
+      "Validation_MAE": 995.9710416781215,
+      "Validation_RMSE": 2030.8178934152393,
+      "Validation_R2": 0.9197179047292202,
+      "Validation_sMAPE_percent": 104.88027599482041,
+      "Test_MAE": 1121.126061771685,
+      "Test_RMSE": 2228.7397335204,
+      "Test_R2": 0.9018169632168576,
+      "Test_sMAPE_percent": 106.16752657441208,
+      "Fit_seconds": 0.8830592632293701
+    },
+    {
+      "Model": "Polynomial Ridge",
+      "Validation_MAE": 1270.8835453339123,
+      "Validation_RMSE": 2068.4744322895494,
+      "Validation_R2": 0.9167130323915694,
+      "Validation_sMAPE_percent": 107.70904445939789,
+      "Test_MAE": 1896.9479555615915,
+      "Test_RMSE": 2444.5921584190983,
+      "Test_R2": 0.8818780581233286,
+      "Test_sMAPE_percent": 112.35392343674467,
+      "Fit_seconds": 0.18579769134521484
+    }
+  ],
+  "test_metrics_by_plant": [
+    {
+      "PLANT_ID": 4135001,
+      "Rows": 474,
+      "MAE": 1118.793567619018,
+      "RMSE": 2211.487544958502,
+      "R2": 0.9276736668686013,
+      "sMAPE_percent": 27.819530352895345
+    },
+    {
+      "PLANT_ID": 4136001,
+      "Rows": 476,
+      "MAE": 1055.6122561603754,
+      "RMSE": 2103.6642251185817,
+      "R2": 0.8619246454932622,
+      "sMAPE_percent": 25.94640596397318
+    }
+  ],
+  "rows": {
+    "plant_level_total": 6417,
+    "supervised_total": 6228,
+    "train": 4326,
+    "validation": 948,
+    "test": 950
+  }
+}

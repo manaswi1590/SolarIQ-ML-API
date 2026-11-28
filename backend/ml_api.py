@@ -2,24 +2,29 @@ from pathlib import Path
 from typing import List
 
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from backend.model import (
-    HISTORY_LENGTH,
-    SUPPORTED_PLANT_IDS,
-    aggregate_to_plant,
-    load_artifact,
-    predict_from_history,
-    read_solar_csv,
-)
+try:
+    from backend.model import (
+        HISTORY_LENGTH, SUPPORTED_PLANT_IDS, aggregate_to_plant,
+        load_artifact, predict_from_history, read_solar_csv,
+    )
+except ModuleNotFoundError:
+    # Supports launching from inside the backend folder (Render/local Windows).
+    from model import (
+        HISTORY_LENGTH, SUPPORTED_PLANT_IDS, aggregate_to_plant,
+        load_artifact, predict_from_history, read_solar_csv,
+    )
 
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
 MODEL_PATH = BASE_DIR / "ml_models" / "model.pkl"
 DATASET_DIR = PROJECT_DIR / "dataset"
-METRICS_PATH = BASE_DIR / "test_metrics_by_plant.csv"
+METRICS_PATH = MODEL_PATH.parent / "test_metrics_by_plant.csv"
+DEVIATIONS_PATH = MODEL_PATH.parent / "deviation_analysis_test.csv"
+DEVIATION_SUMMARY_PATH = MODEL_PATH.parent / "deviation_analysis_summary.json"
 
 artifact = load_artifact(MODEL_PATH)
 
@@ -129,6 +134,9 @@ def model_info():
         "prediction_level": artifact["prediction_level"],
         "forecast_horizon_minutes": artifact["forecast_horizon_minutes"],
         "history_length": HISTORY_LENGTH,
+        "input_feature_count": len(artifact["feature_columns"]),
+        "input_features": artifact["feature_columns"],
+        "plant_id_used_as_model_feature": "PLANT_ID" in artifact["feature_columns"],
         "supported_plants": list(SUPPORTED_PLANT_IDS),
     }
 
@@ -138,6 +146,66 @@ def metrics():
     if not METRICS_PATH.exists():
         raise HTTPException(status_code=404, detail="Test metrics file not found.")
     return pd.read_csv(METRICS_PATH).to_dict(orient="records")
+
+
+@app.get("/anomalies")
+def anomalies(
+    plant_id: int | None = Query(default=None),
+    unusual_only: bool = Query(default=True),
+    limit: int = Query(default=200, ge=1, le=5000),
+):
+    """Return held-out historical deviation flags; these are not live fault alarms."""
+    if not DEVIATIONS_PATH.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Deviation report not found. Run model.py training first."
+        )
+    frame = pd.read_csv(DEVIATIONS_PATH)
+    if plant_id is not None:
+        _validate_plant(plant_id)
+        frame = frame[frame["PLANT_ID"] == plant_id]
+    if unusual_only:
+        frame = frame[frame["is_unusual_deviation"].astype(str).str.lower() == "true"]
+    frame = frame.sort_values("target_time", ascending=False).head(limit)
+    return {
+        "source": "Held-out historical test period",
+        "note": "A deviation is a signal to investigate, not proof of an equipment fault.",
+        "count": int(len(frame)),
+        "records": frame.where(pd.notna(frame), None).to_dict(orient="records"),
+    }
+
+
+@app.get("/analysis/deviations")
+def deviation_summary():
+    if not DEVIATION_SUMMARY_PATH.exists():
+        raise HTTPException(
+            status_code=404,
+            detail="Deviation analysis not found. Run model.py training first."
+        )
+    import json
+    return json.loads(DEVIATION_SUMMARY_PATH.read_text(encoding="utf-8"))
+
+
+@app.get("/analysis/associations")
+def deviation_associations():
+    files = {
+        "by_hour": MODEL_PATH.parent / "deviations_by_hour.csv",
+        "by_irradiation_band": MODEL_PATH.parent / "deviations_by_irradiation_band.csv",
+        "versus_environmental_outliers": MODEL_PATH.parent / "deviations_vs_environmental_outliers.csv",
+    }
+    result = {}
+    for key, path in files.items():
+        if not path.exists():
+            raise HTTPException(
+                status_code=404,
+                detail="Association reports not found. Run model.py training first."
+            )
+        frame = pd.read_csv(path)
+        result[key] = frame.astype(object).where(pd.notna(frame), None).to_dict(orient="records")
+    return {
+        "note": "These are descriptive associations, not proof of cause or equipment failure.",
+        "results": result,
+    }
 
 
 @app.post("/predict")

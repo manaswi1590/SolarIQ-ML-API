@@ -156,8 +156,10 @@ def build_supervised_dataset(plant_level: pd.DataFrame) -> tuple[pd.DataFrame, l
     data = pd.concat(pieces, ignore_index=True)
     data = data.dropna(subset=["target", "target_time"]).copy()
 
+    # PLANT_ID remains in the dataset for grouping, plant-wise evaluation,
+    # reporting and API routing, but is intentionally excluded from model inputs.
     feature_columns = [
-        "PLANT_ID", "AC_POWER", "DC_POWER", "AMBIENT_TEMPERATURE",
+        "AC_POWER", "DC_POWER", "AMBIENT_TEMPERATURE",
         "MODULE_TEMPERATURE", "IRRADIATION", "INVERTER_COUNT",
         "hour", "dayofweek", "dayofyear", "hour_sin", "hour_cos",
         "doy_sin", "doy_cos",
@@ -262,6 +264,127 @@ def _build_candidate_models() -> dict:
     return candidates
 
 
+
+
+def _iqr_bounds(values: pd.Series) -> tuple[float, float]:
+    """Return Tukey IQR bounds from a reference (training) series."""
+    clean = pd.to_numeric(values, errors="coerce").dropna()
+    if clean.empty:
+        return (float("-inf"), float("inf"))
+    q1, q3 = clean.quantile([0.25, 0.75])
+    spread = q3 - q1
+    return float(q1 - 1.5 * spread), float(q3 + 1.5 * spread)
+
+
+def build_deviation_analysis(
+    train: pd.DataFrame,
+    validation: pd.DataFrame,
+    test: pd.DataFrame,
+    feature_columns: list[str],
+    imputer,
+    selected_model,
+    output_dir: Path,
+) -> dict:
+    """Calibrate per-plant deviation thresholds on validation, then analyse held-out test."""
+    X_val = pd.DataFrame(
+        imputer.transform(validation[feature_columns]),
+        columns=feature_columns, index=validation.index
+    )
+    X_test = pd.DataFrame(
+        imputer.transform(test[feature_columns]),
+        columns=feature_columns, index=test.index
+    )
+    val = validation[["DATE_TIME", "target_time", "PLANT_ID", "IRRADIATION",
+                      "AMBIENT_TEMPERATURE", "MODULE_TEMPERATURE"]].copy()
+    val["actual"] = validation["target"].to_numpy()
+    val["predicted"] = selected_model.predict(X_val)
+    val["absolute_deviation"] = (val["actual"] - val["predicted"]).abs()
+
+    # A separate threshold for each plant accounts for different error scales.
+    thresholds = (
+        val.groupby("PLANT_ID")["absolute_deviation"]
+        .quantile(0.95).to_dict()
+    )
+
+    report = test[["DATE_TIME", "target_time", "PLANT_ID", "IRRADIATION",
+                   "AMBIENT_TEMPERATURE", "MODULE_TEMPERATURE"]].copy()
+    report["actual_generation"] = test["target"].to_numpy()
+    report["predicted_generation"] = selected_model.predict(X_test)
+    report["deviation"] = report["actual_generation"] - report["predicted_generation"]
+    report["absolute_deviation"] = report["deviation"].abs()
+    report["threshold"] = report["PLANT_ID"].map(thresholds)
+    report["is_unusual_deviation"] = report["absolute_deviation"] > report["threshold"]
+
+    # Sensor/environment outlier screening uses TRAIN-only bounds, not test data.
+    sensor_columns = ["IRRADIATION", "AMBIENT_TEMPERATURE", "MODULE_TEMPERATURE"]
+    bounds = {}
+    for plant_id, group in train.groupby("PLANT_ID"):
+        bounds[int(plant_id)] = {}
+        for col in sensor_columns:
+            bounds[int(plant_id)][col] = _iqr_bounds(group[col])
+    for col in sensor_columns:
+        lows = report["PLANT_ID"].map({pid: vals[col][0] for pid, vals in bounds.items()})
+        highs = report["PLANT_ID"].map({pid: vals[col][1] for pid, vals in bounds.items()})
+        report[f"{col.lower()}_outside_train_iqr"] = (
+            (report[col] < lows) | (report[col] > highs)
+        ).fillna(False)
+
+    outlier_cols = [f"{c.lower()}_outside_train_iqr" for c in sensor_columns]
+    report["any_environmental_outlier"] = report[outlier_cols].any(axis=1)
+    report["review_status"] = np.where(
+        report["is_unusual_deviation"], "Needs investigation", "Within expected error range"
+    )
+    report["interpretation_note"] = np.where(
+        report["is_unusual_deviation"],
+        "Large prediction difference; investigate context before drawing conclusions.",
+        "No unusually large prediction difference under the validation threshold."
+    )
+
+    # Summaries describe associations, not causal explanations.
+    report["hour"] = pd.to_datetime(report["target_time"]).dt.hour
+    report["irradiation_band"] = pd.cut(
+        report["IRRADIATION"], bins=[-np.inf, 0.05, 0.2, 0.5, np.inf],
+        labels=["Very low", "Low", "Medium", "High"]
+    ).astype("object").fillna("Unknown")
+
+    hourly = report.groupby(["PLANT_ID", "hour"], dropna=False).agg(
+        readings=("is_unusual_deviation", "size"),
+        unusual_deviations=("is_unusual_deviation", "sum"),
+        mean_absolute_deviation=("absolute_deviation", "mean")
+    ).reset_index()
+    irradiation = report.groupby(["PLANT_ID", "irradiation_band"], dropna=False).agg(
+        readings=("is_unusual_deviation", "size"),
+        unusual_deviations=("is_unusual_deviation", "sum"),
+        mean_absolute_deviation=("absolute_deviation", "mean")
+    ).reset_index()
+    sensor_association = report.groupby(
+        ["PLANT_ID", "any_environmental_outlier"], dropna=False
+    ).agg(
+        readings=("is_unusual_deviation", "size"),
+        unusual_deviations=("is_unusual_deviation", "sum"),
+        mean_absolute_deviation=("absolute_deviation", "mean")
+    ).reset_index()
+
+    report.to_csv(output_dir / "deviation_analysis_test.csv", index=False)
+    hourly.to_csv(output_dir / "deviations_by_hour.csv", index=False)
+    irradiation.to_csv(output_dir / "deviations_by_irradiation_band.csv", index=False)
+    sensor_association.to_csv(output_dir / "deviations_vs_environmental_outliers.csv", index=False)
+
+    summary = {
+        "threshold_method": "95th percentile of absolute validation residuals, calculated separately per plant",
+        "thresholds_by_plant": {str(int(k)): float(v) for k, v in thresholds.items()},
+        "test_rows": int(len(report)),
+        "unusual_deviation_count": int(report["is_unusual_deviation"].sum()),
+        "unusual_deviation_rate_percent": float(report["is_unusual_deviation"].mean() * 100),
+        "environmental_outlier_count": int(report["any_environmental_outlier"].sum()),
+        "caution": "Deviation and IQR flags are screening signals only. They do not prove equipment faults or sensor failure. Weather fields not present in the dataset cannot be evaluated."
+    }
+    (output_dir / "deviation_analysis_summary.json").write_text(
+        json.dumps(summary, indent=2), encoding="utf-8"
+    )
+    return summary
+
+
 def train_and_save(
     plant1_path: str | Path,
     plant2_path: str | Path,
@@ -358,11 +481,53 @@ def train_and_save(
     }
 
     joblib.dump(artifact, output_dir / "model.pkl")
+
+    metadata = {
+        "artifact": "model.pkl",
+        "model": winner_name,
+        "target": "plant-level AC_POWER",
+        "forecast_horizon_minutes": HORIZON_MINUTES,
+        "history_length": HISTORY_LENGTH,
+        "feature_set_version": "solariq_15min_v3_without_plant_id_feature",
+        "input_feature_count": len(feature_columns),
+        "input_features": feature_columns,
+        "plant_id_in_model_inputs": False,
+        "plant_id_retained_for": [
+            "plant grouping", "plant-wise evaluation", "API plant selection",
+            "anomaly reports"
+        ],
+        "training_split": "chronological 70/15/15 with 15-minute boundary purge",
+        "selection_rule": "lowest validation RMSE",
+        "trained_from": [Path(plant1_path).name, Path(plant2_path).name],
+        "note": "PLANT_ID is retained as dataset metadata and excluded from model input features."
+    }
+    (output_dir / "model_metadata.json").write_text(
+        json.dumps(metadata, indent=2), encoding="utf-8"
+    )
+
     comparison.to_csv(output_dir / "model_comparison.csv", index=False)
     pd.DataFrame(plant_metrics).to_csv(output_dir / "test_metrics_by_plant.csv", index=False)
+    test_detail["target_time"] = test["target_time"].to_numpy()
     test_detail.to_csv(output_dir / "test_predictions.csv", index=False)
 
+    deviation_summary = build_deviation_analysis(
+        train, validation, test, feature_columns, imputer,
+        winner_test_model, output_dir
+    )
+
+    if hasattr(production_model, "feature_importances_"):
+        importance = pd.DataFrame({
+            "feature": feature_columns,
+            "importance": production_model.feature_importances_,
+        }).sort_values("importance", ascending=False)
+        importance.to_csv(output_dir / "feature_importance.csv", index=False)
+
     summary = {
+        "plant_id_in_model_inputs": False,
+        "plant_id_retained_in_dataset_and_reports": True,
+        "input_feature_count": len(feature_columns),
+        "input_features": feature_columns,
+        "deviation_analysis": deviation_summary,
         "winner": winner_name,
         "comparison": comparison.to_dict(orient="records"),
         "test_metrics_by_plant": plant_metrics,
@@ -418,8 +583,8 @@ def build_latest_feature(history: Iterable[dict], feature_columns: list[str]) ->
 
     latest = frame.iloc[-1]
     ts = latest["timestamp"]
+    # plant_id is used to validate/label the request, not as a model feature.
     feature = {
-        "PLANT_ID": int(latest["plant_id"]),
         "AC_POWER": latest["ac_power"],
         "DC_POWER": latest["dc_power"],
         "AMBIENT_TEMPERATURE": latest["ambient_temperature"],

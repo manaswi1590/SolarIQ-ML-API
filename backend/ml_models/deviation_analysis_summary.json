@@ -1,0 +1,12 @@
+{
+  "threshold_method": "95th percentile of absolute validation residuals, calculated separately per plant",
+  "thresholds_by_plant": {
+    "4135001": 4578.702530479656,
+    "4136001": 3717.8299509436993
+  },
+  "test_rows": 950,
+  "unusual_deviation_count": 77,
+  "unusual_deviation_rate_percent": 8.105263157894736,
+  "environmental_outlier_count": 1,
+  "caution": "Deviation and IQR flags are screening signals only. They do not prove equipment faults or sensor failure. Weather fields not present in the dataset cannot be evaluated."
+}
