@@ -558,7 +558,7 @@ def build_latest_feature(history: Iterable[dict], feature_columns: list[str]) ->
 
     frame = pd.DataFrame(records)
     required = [
-        "timestamp", "plant_id", "ac_power", "dc_power",
+        "timestamp", "ac_power", "dc_power",
         "ambient_temperature", "module_temperature", "irradiation",
         "inverter_count",
     ]
@@ -572,9 +572,7 @@ def build_latest_feature(history: Iterable[dict], feature_columns: list[str]) ->
     if not frame["timestamp"].is_monotonic_increasing:
         raise ValueError("History must be ordered oldest first and latest last.")
 
-    plant_ids = frame["plant_id"].dropna().astype(int).unique()
-    if len(plant_ids) != 1 or int(plant_ids[0]) not in SUPPORTED_PLANT_IDS:
-        raise ValueError(f"All readings must belong to one supported plant: {SUPPORTED_PLANT_IDS}.")
+
 
     intervals = frame["timestamp"].diff().dropna()
     expected = pd.Timedelta(minutes=INTERVAL_MINUTES)
@@ -623,7 +621,6 @@ def predict_from_history(history: Iterable[dict], artifact: dict) -> dict:
     latest_time = pd.Timestamp(records[-1]["timestamp"])
     return {
         "prediction_level": "plant",
-        "plant_id": int(records[-1]["plant_id"]),
         "target": "AC_POWER",
         "forecast_horizon_minutes": 15,
         "input_timestamp": latest_time.isoformat(),

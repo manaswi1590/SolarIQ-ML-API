@@ -45,7 +45,6 @@ app.add_middleware(
 
 class Reading(BaseModel):
     timestamp: str
-    plant_id: int
     ac_power: float
     dc_power: float
     ambient_temperature: float
@@ -94,7 +93,6 @@ def _latest_contiguous_history(plant_id: int):
             for row in block.itertuples(index=False):
                 records.append({
                     "timestamp": row.DATE_TIME.isoformat(),
-                    "plant_id": int(row.PLANT_ID),
                     "ac_power": float(row.AC_POWER),
                     "dc_power": float(row.DC_POWER),
                     "ambient_temperature": float(row.AMBIENT_TEMPERATURE),
@@ -115,7 +113,6 @@ def home():
     return {
         "message": "SolarIQ ML API is running",
         "model": artifact["model_name"],
-        "supported_plants": list(SUPPORTED_PLANT_IDS),
         "forecast_horizon_minutes": artifact["forecast_horizon_minutes"],
         "docs": "/docs",
     }
@@ -216,7 +213,6 @@ def predict(request: PredictionRequest):
             detail=f"Exactly {HISTORY_LENGTH} readings are required.",
         )
     history = [reading.model_dump() for reading in request.history]
-    _validate_plant(int(history[-1]["plant_id"]))
     return _run_prediction(history)
 
 
