@@ -148,61 +148,90 @@ def metrics():
     return pd.read_csv(METRICS_PATH).to_dict(orient="records")
 
 
+
 @app.get("/anomalies")
 def anomalies(
     plant_id: int | None = Query(default=None),
     unusual_only: bool = Query(default=True),
     limit: int = Query(default=200, ge=1, le=5000),
 ):
+    import json
+
     if not DEVIATIONS_PATH.exists():
         raise HTTPException(
             status_code=404,
-            detail="Deviation report not found. Run model.py training first."
+            detail="Deviation report not found."
         )
 
     try:
         frame = pd.read_csv(DEVIATIONS_PATH)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"Could not read ML deviation report: {exc}"
-        ) from exc
 
-    required_columns = {
-        "PLANT_ID", "target_time", "is_unusual_deviation"
-    }
-
-    missing_columns = required_columns.difference(frame.columns)
-
-    if missing_columns:
-        raise HTTPException(
-            status_code=500,
-            detail=f"ML deviation report is missing columns: {sorted(missing_columns)}",
-        )
-
-    frame["PLANT_ID"] = pd.to_numeric(
-        frame["PLANT_ID"], errors="coerce"
-    ).astype("Int64")
-
-    if plant_id is not None:
-        _validate_plant(plant_id)
-        frame = frame[frame["PLANT_ID"] == int(plant_id)]
-
-    if unusual_only:
-        frame = frame[
-            frame["is_unusual_deviation"].astype(str).str.lower() == "true"
+        required = [
+            "PLANT_ID",
+            "target_time",
+            "is_unusual_deviation"
         ]
 
-    frame = frame.sort_values(
-        "target_time", ascending=False
-    ).head(limit)
+        missing = [col for col in required if col not in frame.columns]
 
-    return {
-        "source": "Held-out historical test period",
-        "note": "A deviation is a signal to investigate, not proof of an equipment fault.",
-        "count": int(len(frame)),
-        "records": frame.where(pd.notna(frame), None).to_dict(orient="records"),
-    }
+        if missing:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Missing report columns: {missing}"
+            )
+
+        frame["PLANT_ID"] = pd.to_numeric(
+            frame["PLANT_ID"], errors="coerce"
+        )
+
+        if plant_id is not None:
+            _validate_plant(plant_id)
+            frame = frame[
+                frame["PLANT_ID"] == int(plant_id)
+            ]
+
+        if unusual_only:
+            frame = frame[
+                frame["is_unusual_deviation"]
+                .astype(str).str.lower().eq("true")
+            ]
+
+        frame = frame.sort_values(
+            "target_time", ascending=False
+        ).head(limit)
+
+        # Safely convert NaN, NaT and Pandas values to JSON.
+        records = json.loads(
+            frame.to_json(
+                orient="records",
+                date_format="iso"
+            )
+        )
+
+        return {
+            "source": "Held-out historical test period",
+            "plant_id": plant_id,
+            "count": len(records),
+            "records": records,
+            "note": (
+                "A deviation is a signal to investigate, "
+                "not proof of an equipment fault."
+            )
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception as exc:
+        import logging
+        logging.exception(
+            "Anomaly report failed for plant_id=%s", plant_id
+        )
+        raise HTTPException(
+            status_code=500,
+            detail=f"Anomaly report processing failed: {str(exc)}"
+        ) from exc
+
 
 
 @app.get("/analysis/deviations")
@@ -322,3 +351,4 @@ app = CORSMiddleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+a
